@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Nautilus BackSpace</title>
+  <desc id="desc">A green folder with a white Backspace key whose arrow points up to the parent folder.</desc>
+  <!-- Folder tab -->
+  <path d="M24 68a22 22 0 0 1 22-22h50a20 20 0 0 1 15.6 7.5L124 69h86a22 22 0 0 1 22 22v6H24z" fill="#23963a"/>
+  <!-- Folder front -->
+  <rect x="24" y="82" width="208" height="140" rx="22" fill="#33c748"/>
+  <!-- Backspace key -->
+  <path d="M100 114h74a16 16 0 0 1 16 16v44a16 16 0 0 1-16 16h-74l-36-38z" fill="#ffffff"/>
+  <!-- Arrow to the parent folder -->
+  <path d="M136 172v-40M118 148l18-18 18 18" fill="none" stroke="#33c748" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
