@@ -36,6 +36,11 @@ REAL_TOOLS = (
     "dirname", "basename", "id", "rmdir", "ls", "env", "readlink",
 )
 
+# SHA-256 of experimental/BackSpaceGnome50-filechooser.py, the test build that
+# was distributed for the file chooser validation (phase G2, never committed).
+EXPERIMENTAL_G2_SHA256 = "4db358fceff8959c559429d6db1e3fdd30faa2d4eec6f14837726aca05d890a0"
+EXPERIMENTAL_MARKER = "# nautilus-backspace-script: BackSpaceGnome50-filechooser-experimental\n"
+
 FOREIGN_BACKSPACE = textwrap.dedent("""\
     # Some other Backspace extension
     from gi.repository import Gdk
@@ -151,8 +156,11 @@ class Sandbox:
 
     def configure(self, osr=FEDORA45, nautilus="51.2", gnome="51.2",
                   probe=None, installed=None, available=None, running=False,
-                  loader_so=False):
+                  loader_so=False, native_backspace=False):
         self.osr.write_text(osr)
+        if native_backspace:   # Ubuntu's patched Nautilus has a "backspaceup" action
+            with (self.stubs / "nautilus").open("a") as stub:
+                stub.write("# slot.backspaceup\n")
         self._write("nautilus_version", nautilus)
         if nautilus is not None:   # package database entry for "nautilus"
             (self.fake / "installed" / "nautilus").write_text(nautilus + "\n")
@@ -272,6 +280,12 @@ class StaticChecks(unittest.TestCase):
         # The 2022 BackSpace.py has the same content as BackSpaceGnome31-46.py.
         first = hashlib.sha256(git_blob("dea570f:BackSpace.py")).hexdigest()
         self.assertEqual(table.get(first), "BackSpaceGnome31-46.py")
+        # The first published BackSpaceGnome50.py (b4eefad) is still recognised.
+        first50 = hashlib.sha256(git_blob("b4eefad:BackSpaceGnome50.py")).hexdigest()
+        self.assertEqual(table.get(first50), "BackSpaceGnome50.py")
+        # The experimental file chooser build handed out for testing (phase G2).
+        self.assertEqual(table.get(EXPERIMENTAL_G2_SHA256),
+                         "BackSpaceGnome50-filechooser-experimental")
         # First GNOME 49 release (b445bdf) is still recognised.
         old49 = hashlib.sha256(git_blob("b445bdf:BackSpaceGnome49.py")).hexdigest()
         self.assertEqual(table.get(old49), "BackSpaceGnome49.py")
@@ -362,6 +376,26 @@ class InstallTests(Base):
         self.put(self.sb.ext, "BackspaceBack.py", text)
         self.assertExit(self.sb.run(INSTALL, stdin="y\n"), 0)
         self.assertEqual(self.sb.backup_files()[0].read_text(), text)
+
+    def test_update_from_experimental_copy(self):
+        # Experimental copies carry the project marker, so they are replaced
+        # (with a backup) instead of being treated as a third-party file.
+        self.sb.configure()
+        experimental = "#!/usr/bin/env python\n" + EXPERIMENTAL_MARKER + "print('experimental')\n"
+        self.put(self.sb.ext, "BackspaceBack.py", experimental)
+        proc = self.sb.run(INSTALL, stdin="y\n")
+        self.assertExit(proc, 0)
+        self.assertIn("Previous version found", proc.stdout)
+        self.assertEqual(sha(self.sb.ext / "BackspaceBack.py"), sha(REPO / "BackSpaceGnome50.py"))
+        self.assertEqual(self.sb.backup_files()[0].read_text(), experimental)
+
+    def test_experimental_copy_under_another_name_is_a_duplicate(self):
+        self.sb.configure()
+        dup = self.put(self.sb.ext, "BackSpaceGnome50-filechooser.py",
+                       "#!/usr/bin/env python\n" + EXPERIMENTAL_MARKER)
+        self.assertExit(self.sb.run(INSTALL, stdin="y\ny\n"), 0)
+        self.assertFalse(dup.exists())
+        self.assertTrue((self.sb.ext / "BackspaceBack.py").exists())
 
     def test_duplicate_project_copy_is_moved_to_backup(self):
         self.sb.configure()
@@ -525,13 +559,13 @@ class SelectionTests(Base):
         (os_release(ID="fedora", VERSION_ID="43"), "49.6", "4.1",
          "nautilus-python", "4.1.0", "BackSpaceGnome49.py", "Legacy"),
         (os_release(ID="ubuntu", ID_LIKE="debian", VERSION_ID="26.04"), "50.2.2", "4.1",
-         "python3-nautilus", "4.1.0", "BackSpaceGnome50.py", "Available, not tested"),
+         "python3-nautilus", "4.1.0", "BackSpaceGnome50.py", "Compatible"),
         (os_release(ID="arch"), "51.2", "4.1",
-         "nautilus-python", "4.2.0", "BackSpaceGnome50.py", "Available, not tested"),
+         "nautilus-python", "4.2.0", "BackSpaceGnome50.py", "Compatible"),
         (os_release(ID="endeavouros", ID_LIKE="arch"), "51.2", "4.1",
-         "nautilus-python", "4.2.0", "BackSpaceGnome50.py", "Available, not tested"),
-        (os_release(ID="opensuse-tumbleweed", ID_LIKE="opensuse suse"), "51.2", "4.1",
-         "python313-nautilus", "4.2.0", "BackSpaceGnome50.py", "Available, not tested"),
+         "nautilus-python", "4.2.0", "BackSpaceGnome50.py", "Tested"),
+        (os_release(ID="opensuse-tumbleweed", ID_LIKE="opensuse suse", VERSION_ID="20261220"), "51.2", "4.1",
+         "python313-nautilus", "4.2.0", "BackSpaceGnome50.py", "Tested"),
         (FEDORA45, "52.0", "4.1",
          "nautilus-python", "4.2.0", "BackSpaceGnome50.py", "Not tested: Nautilus 52"),
     ]
@@ -643,13 +677,21 @@ class SelectionTests(Base):
 class ValidationStatusTests(Base):
     """"Tested" applies only to the environment validated in Fedora 45 VM."""
 
-    WARNING = "has not completed functional testing"
+    WARNING = "has not completed functional testing"   # removed message
+    COMPATIBLE_NOTE = "This distribution has not been tested directly."
+    TUMBLEWEED = os_release(ID="opensuse-tumbleweed", ID_LIKE="opensuse suse",
+                            VERSION_ID="20261220")
+    ENDEAVOUROS = os_release(ID="endeavouros", ID_LIKE="arch")
 
-    def status_of(self, osr, nautilus):
-        self.sb.configure(osr=osr, nautilus=nautilus)
+    def status_of(self, osr, nautilus, installed=None):
+        self.sb.configure(osr=osr, nautilus=nautilus, installed=installed)
         proc = self.sb.run(INSTALL, "--dry-run")
         self.assertExit(proc, 0)
         return proc.stdout
+
+    def assert_only_dry_run_warning(self, out):
+        # The dry-run banner is the only expected [WARN] line.
+        self.assertEqual(out.count("[WARN]"), 1, out)
 
     VALIDATED_NAUTILUS = ("51.1", "51.2")
 
@@ -683,24 +725,101 @@ class ValidationStatusTests(Base):
         self.assertIn("Nautilus:     51.2\n", proc.stdout)
         self.assertIn("BackSpaceGnome50.py (Tested)", proc.stdout)
 
-    def test_status_is_not_extended(self):
+    def test_updates_of_a_tested_version_stay_tested(self):
+        for nautilus in ("51.1.1", "51.2.1"):
+            with self.subTest(nautilus=nautilus):
+                self.tearDown()
+                self.setUp()
+                self.assertIn("BackSpaceGnome50.py (Tested)", self.status_of(FEDORA45, nautilus))
+
+    def test_rolling_releases_match_major_version(self):
+        cases = [
+            ("Tumbleweed 51.2", self.TUMBLEWEED, "51.2", {"python314-nautilus": "4.2.0"}),
+            ("Tumbleweed 51.4, other snapshot", self.TUMBLEWEED.replace("20261220", "20270115"),
+             "51.4", {"python314-nautilus": "4.2.0"}),
+            ("EndeavourOS 51.2", self.ENDEAVOUROS, "51.2", None),
+            ("EndeavourOS 51.3", self.ENDEAVOUROS, "51.3", None),
+        ]
+        for label, osr, nautilus, installed in cases:
+            with self.subTest(case=label):
+                self.tearDown()
+                self.setUp()
+                out = self.status_of(osr, nautilus, installed)
+                self.assertIn("BackSpaceGnome50.py (Tested)", out)
+                self.assert_only_dry_run_warning(out)
+
+    def test_rolling_release_newer_major_is_not_tested(self):
+        out = self.status_of(self.ENDEAVOUROS, "52.0")
+        self.assertIn("BackSpaceGnome50.py (Not tested: Nautilus 52", out)
+        self.assertIn("has not been tested with", out)
+
+    def test_compatible_systems_get_no_warning(self):
         cases = [
             ("Fedora 45, later Nautilus update", FEDORA45, "51.3"),
-            ("Fedora 45, Nautilus 51.2.1", FEDORA45, "51.2.1"),
-            ("Fedora 45, Nautilus 51.1.1", FEDORA45, "51.1.1"),
             ("Fedora 45, Nautilus 51.0.1", FEDORA45, "51.0.1"),
-            ("Fedora 44", os_release(ID="fedora", VERSION_ID="44"), "51.2"),
+            ("Fedora 44", os_release(ID="fedora", VERSION_ID="44"), "50.4"),
             ("Fedora derivative", os_release(ID="nobara", ID_LIKE="fedora", VERSION_ID="45"), "51.2"),
             ("Arch Linux", os_release(ID="arch"), "51.2"),
+            ("Manjaro", os_release(ID="manjaro", ID_LIKE="arch"), "51.2"),
         ]
         for label, osr, nautilus in cases:
             with self.subTest(case=label):
                 self.tearDown()
                 self.setUp()
                 out = self.status_of(osr, nautilus)
-                self.assertIn("BackSpaceGnome50.py (Available, not tested)", out)
+                self.assertIn("BackSpaceGnome50.py (Compatible)", out)
+                self.assertIn(self.COMPATIBLE_NOTE, out)
                 self.assertNotIn("(Tested)", out)
-                self.assertIn(self.WARNING, out)
+                self.assertNotIn(self.WARNING, out)
+                self.assert_only_dry_run_warning(out)
+
+    def test_legacy_still_warns(self):
+        self.sb.configure(osr=os_release(ID="debian", VERSION_ID="13"), nautilus="48.3",
+                          probe=dict(FULL_PROBE, nautilus="4.0"),
+                          installed={"python3-nautilus": "4.0.1"})
+        out = self.sb.run(INSTALL, "--dry-run").stdout
+        self.assertIn("(Legacy, not revalidated)", out)
+        self.assertIn("is a legacy script", out)
+
+
+class NativeBackspaceTests(Base):
+    """Ubuntu's patched Nautilus already maps Backspace to the parent folder."""
+
+    UBUNTU = os_release(ID="ubuntu", ID_LIKE="debian", VERSION_ID="26.04")
+    MESSAGE = "already opens the parent folder with Backspace"
+
+    def configure_ubuntu(self, native=True):
+        self.sb.configure(osr=self.UBUNTU, nautilus="50.2.2",
+                          installed={"python3-nautilus": "4.1.0"},
+                          native_backspace=native)
+
+    def test_declining_installs_nothing(self):
+        self.configure_ubuntu()
+        proc = self.sb.run(INSTALL, stdin="n\n")
+        self.assertExit(proc, 4)
+        self.assertIn(self.MESSAGE, proc.stdout)
+        self.assertIn("usually do not need this extension", proc.stdout)
+        self.assertFalse(self.sb.ext.exists())
+        self.assertEqual(self.sb.log("sudo.log"), "")
+
+    def test_eof_means_no(self):
+        self.configure_ubuntu()
+        self.assertExit(self.sb.run(INSTALL, stdin=""), 4)
+        self.assertFalse(self.sb.ext.exists())
+
+    def test_install_anyway(self):
+        self.configure_ubuntu()
+        proc = self.sb.run(INSTALL, stdin="y\ny\n")
+        self.assertExit(proc, 0)
+        self.assertTrue((self.sb.ext / "BackspaceBack.py").exists())
+
+    def test_not_shown_without_the_patch(self):
+        self.configure_ubuntu(native=False)
+        self.assertNotIn(self.MESSAGE, self.sb.run(INSTALL, "--dry-run").stdout)
+        self.tearDown()
+        self.setUp()
+        self.sb.configure()
+        self.assertNotIn(self.MESSAGE, self.sb.run(INSTALL, "--dry-run").stdout)
 
 
 class PackageNameTests(Base):
@@ -823,6 +942,16 @@ class UninstallTests(Base):
         proc = self.sb.run(UNINSTALL)
         self.assertExit(proc, 0)
         self.assertIn("Nothing to remove", proc.stdout)
+
+    def test_removes_experimental_copy(self):
+        self.sb.configure()
+        copy = self.put(self.sb.ext, "BackspaceBack.py",
+                        "#!/usr/bin/env python\n" + EXPERIMENTAL_MARKER)
+        proc = self.sb.run(UNINSTALL, stdin="y\n")
+        self.assertExit(proc, 0)
+        self.assertIn("BackSpaceGnome50-filechooser-experimental", proc.stdout)
+        self.assertFalse(copy.exists())
+        self.assertEqual(len(self.sb.backup_files()), 1)
 
     def test_removes_legacy_and_modified_copies(self):
         self.sb.configure()

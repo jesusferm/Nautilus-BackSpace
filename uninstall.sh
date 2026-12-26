@@ -19,6 +19,8 @@ readonly KNOWN_HASHES=(
     "819d75a38497d2801cdd608342de1f04d177f5db67648953b6a63b94c9adf775 BackSpaceGnome49.py"
     "5a1563edec8c6206966f1d6ed725dc5888506059888ede5a769de6f5565ed782 BackSpaceGnome49.py"
     "93d2b4dd6c0380ad36a56d6fa4952c387382217893afeb261cacaa99fd8e3366 BackSpaceGnome50.py"
+    "67e0c9d6811f046c5def91bb53b97400bcc262aa8def898ed74ec2429f310cb1 BackSpaceGnome50.py"
+    "4db358fceff8959c559429d6db1e3fdd30faa2d4eec6f14837726aca05d890a0 BackSpaceGnome50-filechooser-experimental"
 )
 
 readonly EXIT_ERROR=1 EXIT_USAGE=2 EXIT_CANCELLED=4

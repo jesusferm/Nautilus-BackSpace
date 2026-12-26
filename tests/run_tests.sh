@@ -31,6 +31,7 @@ else
 fi
 
 check "extension tests" python3 tests/test_backspace.py
+check "file chooser tests" python3 tests/test_filechooser.py
 check "installer tests" python3 tests/test_installers.py
 
 if (( failed )); then

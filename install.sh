@@ -13,12 +13,17 @@ readonly TARGET_NAME="BackspaceBack.py"
 readonly MARKER_RE='^# nautilus-backspace-script:'
 readonly TESTED_NAUTILUS_MAX=51
 
-# Environments where BackSpaceGnome50.py passed the functional tests:
-# "<os-release ID> <VERSION_ID> <exact Nautilus version>". Matching is exact,
-# so other Nautilus updates or distributions are not reported as tested.
+# Environments where BackSpaceGnome50.py was tested directly:
+# "<os-release ID> <VERSION_ID or *> <Nautilus version>".
+# The ID must match exactly. "*" accepts any VERSION_ID (rolling releases).
+# The Nautilus version also matches its updates: "51" matches 51.x and
+# "51.1" matches 51.1.x. Other systems with a supported Nautilus and API are
+# reported as "Compatible", which is not the same as tested.
 readonly VALIDATED_SYSTEMS=(
-    "fedora 45 51.1"    # Fedora 45 Workstation VM, 2026-12-25 (phase E)
-    "fedora 45 51.2"    # Fedora 45 Workstation VM, 2026-12-25 (phase F1.2)
+    "fedora 45 51.1"            # Fedora 45 Workstation VM (phase E)
+    "fedora 45 51.2"            # Fedora 45 Workstation VM (phase F1.2)
+    "opensuse-tumbleweed * 51"  # openSUSE Tumbleweed VM, Nautilus 51.2
+    "endeavouros * 51"          # EndeavourOS VM, Nautilus 51.2
 )
 
 # SHA-256 of every extension file published by this project. Legacy scripts
@@ -30,6 +35,8 @@ readonly KNOWN_HASHES=(
     "819d75a38497d2801cdd608342de1f04d177f5db67648953b6a63b94c9adf775 BackSpaceGnome49.py"
     "5a1563edec8c6206966f1d6ed725dc5888506059888ede5a769de6f5565ed782 BackSpaceGnome49.py"
     "93d2b4dd6c0380ad36a56d6fa4952c387382217893afeb261cacaa99fd8e3366 BackSpaceGnome50.py"
+    "67e0c9d6811f046c5def91bb53b97400bcc262aa8def898ed74ec2429f310cb1 BackSpaceGnome50.py"
+    "4db358fceff8959c559429d6db1e3fdd30faa2d4eec6f14837726aca05d890a0 BackSpaceGnome50-filechooser-experimental"
 )
 
 readonly EXIT_ERROR=1 EXIT_USAGE=2 EXIT_UNSUPPORTED=3 EXIT_CANCELLED=4
@@ -412,7 +419,7 @@ select_script() {
         elif is_validated_system; then
             SCRIPT=BackSpaceGnome50.py STATUS=tested
         else
-            SCRIPT=BackSpaceGnome50.py STATUS=available
+            SCRIPT=BackSpaceGnome50.py STATUS=compatible
         fi
     elif (( NAUTILUS_MAJOR >= 47 )); then
         REQUIRED_API=4.0 MIN_LOADER=4.0
@@ -423,18 +430,34 @@ select_script() {
     fi
 }
 
+# True if version $1 is $2 or one of its updates ("51.2" matches "51").
+version_in_series() {
+    [[ $1 == "$2" || $1 == "$2".* ]]
+}
+
 is_validated_system() {
-    local entry
+    local entry id version_id nautilus
     for entry in "${VALIDATED_SYSTEMS[@]}"; do
-        [[ $entry == "$OS_ID $OS_VERSION_ID $NAUTILUS_VERSION" ]] && return 0
+        read -r id version_id nautilus <<<"$entry"
+        [[ $id == "$OS_ID" ]] || continue
+        [[ $version_id == "*" || $version_id == "$OS_VERSION_ID" ]] || continue
+        version_in_series "$NAUTILUS_VERSION" "$nautilus" && return 0
     done
     return 1
 }
 
+# Ubuntu's Nautilus package maps Backspace to the parent folder itself
+# (ubuntu_backspace_behaviour.patch adds a "backspaceup" slot action).
+nautilus_has_native_backspace() {
+    local bin
+    bin=$(command -v nautilus) || return 1
+    grep -qa "backspaceup" -- "$bin" 2>/dev/null
+}
+
 status_text() {
     case $STATUS in
-        tested)    echo "Tested" ;;
-        available) echo "Available, not tested" ;;
+        tested)     echo "Tested" ;;
+        compatible) echo "Compatible" ;;
         newer)     echo "Not tested: Nautilus $NAUTILUS_MAJOR is newer than $TESTED_NAUTILUS_MAX" ;;
         legacy)    echo "Legacy, not revalidated" ;;
     esac
@@ -661,6 +684,16 @@ main() {
     fi
     info "Script:       $SCRIPT ($(status_text))"
 
+    if nautilus_has_native_backspace; then
+        warn "This Nautilus already opens the parent folder with Backspace (Ubuntu patch)."
+        info "Ubuntu, and derivatives that keep Ubuntu's Nautilus, usually do not need this extension."
+        info "Try Backspace in Files before installing."
+        if ! confirm "Install anyway" n; then
+            warn "Installation cancelled."
+            exit $EXIT_CANCELLED
+        fi
+    fi
+
     step "Dependencies"
     probe_python
     detect_loader
@@ -717,8 +750,8 @@ main() {
             warn "$SCRIPT is a legacy script. It has not been revalidated on Nautilus $NAUTILUS_VERSION." ;;
         newer)
             warn "Nautilus $NAUTILUS_VERSION has not been tested with $PROJECT_NAME yet." ;;
-        available)
-            warn "$SCRIPT has not completed functional testing on this system yet." ;;
+        compatible)
+            info "Nautilus $NAUTILUS_VERSION and its API are supported. This distribution has not been tested directly." ;;
     esac
     if [[ $TARGET_STATE != current ]] && ! confirm "Install $SCRIPT" y; then
         warn "Installation cancelled."

@@ -2,6 +2,9 @@
 # created by linuxitos (mod GNOME 50)
 # Nautilus-BackSpace: https://github.com/jesusferm/Nautilus-BackSpace
 # nautilus-backspace-script: BackSpaceGnome50
+#
+# Backspace opens the parent folder in Nautilus windows and in the Open and
+# Save dialogs that Nautilus shows for the GNOME file chooser portal.
 import gi
 import sys
 
@@ -10,6 +13,21 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 
 from gi.repository import GObject, Nautilus, Gtk, Gdk
+
+# Nautilus windows that are not Gtk.ApplicationWindow but host a window slot
+# with the "slot.up" action. NautilusFileChooser is an AdwWindow.
+EXTRA_WINDOW_TYPES = ("NautilusFileChooser",)
+
+
+def _type_name(window):
+    return type(window).__gtype__.name
+
+
+def _is_supported_window(window):
+    """Return True for Nautilus windows and Nautilus file chooser dialogs."""
+    if isinstance(window, Gtk.ApplicationWindow):
+        return True
+    return isinstance(window, Gtk.Window) and _type_name(window) in EXTRA_WINDOW_TYPES
 
 
 def _is_text_input(widget):
@@ -34,14 +52,16 @@ class BackspaceBack(GObject.GObject, Nautilus.InfoProvider):
         app.connect("window-added", self.on_window_added)
 
         for window in app.get_windows():
-            if isinstance(window, Gtk.ApplicationWindow):
-                self._attach_controller(window)
+            self._maybe_attach(window)
 
     def update_file_info(self, file: Nautilus.FileInfo):
         return Nautilus.OperationResult.COMPLETE
 
     def on_window_added(self, app, window):
-        if isinstance(window, Gtk.ApplicationWindow):
+        self._maybe_attach(window)
+
+    def _maybe_attach(self, window):
+        if _is_supported_window(window):
             self._attach_controller(window)
 
     def _attach_controller(self, window: Gtk.Window):
